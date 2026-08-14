@@ -234,7 +234,7 @@ function reorderByPriority(sequence, triggers) {
 const __WORK_DIR = files.join(files.getSdcardPath(), "Download", "DotAgent_WorkSpace");
 
 const CONSTANTS = {
-    VERSION: "5.4.3 齿轮改成计数器",
+    VERSION: "5.4.4 添加最近任务项",
     UI: {
         LONG_PRESS_DURATION_MS: 800,
         CLICK_DURATION_MS: 300,
@@ -1667,6 +1667,13 @@ function executeSequence(tasksToRun, sourceName, contextType, depth) {
                 if (threads.currentThread().isInterrupted()) break;
                 break;
             }
+            case 'recents': {
+                logToScreen(`[${sourceName}] 执行任务 ${i + 1}: ${taskName}`);
+                recents();
+                sleep(appSettings.clickDelayMs);
+                if (threads.currentThread().isInterrupted()) break;
+                break;
+            }
             case 'launch_app': {
                 logToScreen(`[${sourceName}] 执行任务 ${i + 1}: ${taskName}`);
                 if (task.appName) {
@@ -3042,6 +3049,7 @@ function showAddTaskToMainDialog() {
         "[识别] 文本任务",
         "[图像] 找图任务",
         "[返回] 操作",
+        "[最近任务] 操作",
         "[应用] 启动/切换App",
         "[调用] 其他序列",
         "[监控] 启动一个监控",
@@ -3058,6 +3066,7 @@ function showAddTaskToMainDialog() {
         (cb) => addOcrTask(mainSequence, cb),
         (cb) => addImageTask(mainSequence, cb),
         (cb) => addBackTask(mainSequence, cb),
+        (cb) => addRecentsTask(mainSequence, cb),
         (cb) => addLaunchAppTask(mainSequence, cb),
         (cb) => addExecuteSequenceTask(mainSequence, mainSequenceKey, cb),
         (cb) => addStartMonitorTask(mainSequence, cb),
@@ -3101,6 +3110,7 @@ function showAddTaskDialog(targetSequence, targetSequenceKey, onComplete) {
         "[识别] 文本任务",
         "[图像] 找图任务",
         "[返回] 操作",
+        "[最近任务] 操作",
         "[应用] 启动/切换App",
         "[调用] 其他序列",
         "[监控] 启动一个监控",
@@ -3120,6 +3130,7 @@ function showAddTaskDialog(targetSequence, targetSequenceKey, onComplete) {
             (cb) => addOcrTask(targetSequence, cb),
             (cb) => addImageTask(targetSequence, cb),
             (cb) => addBackTask(targetSequence, cb),
+            (cb) => addRecentsTask(targetSequence, cb),
             (cb) => addLaunchAppTask(targetSequence, cb),
             (cb) => addExecuteSequenceTask(targetSequence, targetSequenceKey, cb),
             (cb) => addStartMonitorTask(targetSequence, cb),
@@ -3326,7 +3337,14 @@ function addBackTask(targetSequence, onComplete) {
     addNewTask(task, targetSequence);
     if (onComplete) onComplete();
 }
-
+function addRecentsTask(targetSequence, onComplete) {
+    let task = {
+        type: 'recents',
+        name: `打开最近任务`,
+    };
+    addNewTask(task, targetSequence);
+    if (onComplete) onComplete();
+}
 function addLaunchAppTask(targetSequence, onComplete) {
     dialogs.rawInput("请输入要启动的应用名称 (例如: 闲鱼)", "闲鱼").then(appName => {
         if (appName) {
