@@ -211,10 +211,10 @@ function reorderByPriority(sequence, triggers) {
                 const aTop = a.t.isTopPriority === true;
                 const bTop = b.t.isTopPriority === true;
                 if (aTop !== bTop) return aTop ? -1 : 1;
-                
+
                 // 2. PQ 动态命中排序
                 if (a.pos !== b.pos) return a.pos - b.pos;
-                
+
                 // 3. 默认创建顺序
                 return a.idx - b.idx;
             })
@@ -234,7 +234,7 @@ function reorderByPriority(sequence, triggers) {
 const __WORK_DIR = files.join(files.getSdcardPath(), "Download", "DotAgent_WorkSpace");
 
 const CONSTANTS = {
-    VERSION: "5.4.4 添加最近任务项",
+    VERSION: "5.4.5 添加点击偏移固定坐标",
     UI: {
         LONG_PRESS_DURATION_MS: 800,
         CLICK_DURATION_MS: 300,
@@ -337,16 +337,16 @@ appState.masks = [];
  * 在指定坐标生成一个不透明的黑色遮罩
  */
 function createVisualMask(x, y, width, height) {
-    ui.run(function() {
+    ui.run(function () {
         // 使用 rawWindow 创建，bg="#FF000000" 代表纯黑色，你可以改成其他颜色
         let maskWindow = floaty.rawWindow(
-            <frame bg="#FF000000" /> 
+            <frame bg="#FF000000" />
         );
         maskWindow.setSize(width, height);
-        maskWindow.setPosition(x, y-statusBarHeight);
+        maskWindow.setPosition(x, y - statusBarHeight);
         // 【极其关键】设置为 false，表示它只是个视觉贴纸，点击会穿透它点到后面的游戏/应用
-        maskWindow.setTouchable(false); 
-        
+        maskWindow.setTouchable(false);
+
         appState.masks.push(maskWindow);
         log(`已在坐标 (${x}, ${y}) 处贴上物理遮罩`);
     });
@@ -356,10 +356,10 @@ function createVisualMask(x, y, width, height) {
  * 撕掉所有贴上去的遮罩
  */
 function clearAllMasks() {
-    ui.run(function() {
+    ui.run(function () {
         if (appState.masks && appState.masks.length > 0) {
             appState.masks.forEach(w => {
-                try { w.close(); } catch (e) {}
+                try { w.close(); } catch (e) { }
             });
             appState.masks = [];
             log("已清理所有视觉遮罩");
@@ -1037,12 +1037,19 @@ function handleOcrSuccess(ocrResult, successAction) {
             const ocrOffsetX = successAction.offsetX || 0;
             const ocrOffsetY = successAction.offsetY || 0;
             let targetBounds = ocrResult.bounds;
-            let clickX = targetBounds.centerX() + ocrOffsetX;
-            let clickY = targetBounds.centerY() + ocrOffsetY;
-            // 修改为:
+
+            // X、Y 轴独立计算
+            let clickX = successAction.offsetModeX === 'fixed'
+                ? ocrOffsetX
+                : targetBounds.centerX() + ocrOffsetX;
+
+            let clickY = successAction.offsetModeY === 'fixed'
+                ? ocrOffsetY
+                : targetBounds.centerY() + ocrOffsetY;
+
             let recognizedText = ocrResult.label || ocrResult.text || "未知文本";
-            logToScreen(`对 "${recognizedText}" 执行点击操作 at (${clickX}, ${clickY}) (偏移: ${ocrOffsetX},${ocrOffsetY})`);
-            //logToScreen(`对 "${ocrResult.label}" 执行点击操作 at (${clickX}, ${clickY}) (偏移: ${ocrOffsetX},${ocrOffsetY})`);
+
+            logToScreen(`对 "${recognizedText}" 执行点击操作 at (${clickX}, ${clickY})`);
             showClickDot(clickX, clickY);
             safePress(clickX, clickY, CONSTANTS.UI.CLICK_PRESS_DURATION_MS);
             sleep(appSettings.clickDelayMs);
@@ -1076,9 +1083,17 @@ function handleImageSuccess(location, successAction) {
         case 'click':
             const imgOffsetX = successAction.offsetX || 0;
             const imgOffsetY = successAction.offsetY || 0;
-            let clickX = location.centerX() + imgOffsetX;
-            let clickY = location.centerY() + imgOffsetY;
-            logToScreen(`对找到的图片执行点击操作 at (${clickX}, ${clickY}) (偏移: ${imgOffsetX},${imgOffsetY})`);
+
+            // X、Y 轴独立计算
+            let clickX = successAction.offsetModeX === 'fixed'
+                ? imgOffsetX
+                : location.centerX() + imgOffsetX;
+
+            let clickY = successAction.offsetModeY === 'fixed'
+                ? imgOffsetY
+                : location.centerY() + imgOffsetY;
+
+            logToScreen(`对找到的图片执行点击操作 at (${clickX}, ${clickY})`);
             showClickDot(clickX, clickY);
             safePress(clickX, clickY, CONSTANTS.UI.CLICK_PRESS_DURATION_MS);
             sleep(appSettings.clickDelayMs);
@@ -1857,12 +1872,12 @@ function stopExecution(message) {
         appState.threads.execution.interrupt();
     }
     appState.threads.execution = null;
-    
+
     clearAllMasks(); // 🌟 新增：防止主任务执行一半被掐断时屏幕留着遮罩
 
     toast(message);
     logToScreen(message);
-    
+
     // 🟢 完美保留：原版的按钮文字恢复逻辑
     updateControlButtonText("▶️", "start");
 }
@@ -1886,9 +1901,17 @@ function executeTriggerAction(trigger, location) {
         case 'click': {
             const offsetX = action.offsetX || 0;
             const offsetY = action.offsetY || 0;
-            const clickX = (location.x + location.width / 2) + offsetX;
-            const clickY = (location.y + location.height / 2) + offsetY;
-            logToScreen(`...对 "${targetName}" 执行点击 at (${clickX.toFixed(0)}, ${clickY.toFixed(0)}) (偏移: ${offsetX},${offsetY})`);
+
+            // X、Y 轴独立计算
+            const clickX = action.offsetModeX === 'fixed'
+                ? offsetX
+                : (location.x + location.width / 2) + offsetX;
+
+            const clickY = action.offsetModeY === 'fixed'
+                ? offsetY
+                : (location.y + location.height / 2) + offsetY;
+
+            logToScreen(`...对 "${targetName}" 执行点击 at (${clickX.toFixed(0)}, ${clickY.toFixed(0)})`);
             showClickDot(clickX, clickY);
             safePress(clickX, clickY, CONSTANTS.UI.CLICK_PRESS_DURATION_MS);
             sleep(appSettings.clickDelayMs);
@@ -2060,7 +2083,7 @@ function runSingleMonitorThread(sequence, sequenceKey) {
         // ==========================================
         // 🧠 FSM: 初始化状态机全局变量
         // ==========================================
-        let fsmState = "DEFAULT"; 
+        let fsmState = "DEFAULT";
         let stateStartTime = new Date().getTime();
 
         // --- 2. 主循环 ---
@@ -2092,51 +2115,51 @@ function runSingleMonitorThread(sequence, sequenceKey) {
                 if (sequence.preCondition.type === 'app') {
                     let targetVal = sequence.preCondition.value.trim(); // 目标值
                     let rawPkg = currentPackage() || ""; // 系统原始返回的包名
-                    
+
                     // 🛡️ 核心修复：智能滤镜，过滤掉系统桌面、手势条、悬浮窗等干扰项
                     const ghostPkgs = [
-                        "com.android.launcher", "com.miui.home", "com.bbk.launcher2", 
-                        "com.huawei.android.launcher", "com.oppo.launcher", "com.sec.android.app.launcher", 
+                        "com.android.launcher", "com.miui.home", "com.bbk.launcher2",
+                        "com.huawei.android.launcher", "com.oppo.launcher", "com.sec.android.app.launcher",
                         "org.autojs.autojs6", "com.android.systemui"
                     ];
-                    
+
                     let isGhostPkg = ghostPkgs.includes(rawPkg) || rawPkg.includes("launcher");
-                    
+
                     // 如果不是干扰项，就把它记作“最后一次看到的真实App”
                     if (!isGhostPkg && rawPkg !== "") {
-                        appState.lastRealPkg = rawPkg; 
+                        appState.lastRealPkg = rawPkg;
                         appState.ghostCounter = 0;
                     } else if (isGhostPkg) {
                         appState.ghostCounter = (appState.ghostCounter || 0) + 1;
                     }
-                    
+
                     // 决定最终用来判断的包名：如果是干扰项，就借用缓存的真实包名
                     let curPkg = (isGhostPkg && appState.ghostCounter < 4) ? (appState.lastRealPkg || rawPkg) : rawPkg;
-                    let curName = app.getAppName(curPkg) || ""; 
-                    
+                    let curName = app.getAppName(curPkg) || "";
+
                     let matchPkg = (curPkg === targetVal);
                     let matchName = (curName.indexOf(targetVal) !== -1);
-                    
+
                     if (!matchPkg && !matchName) {
                         globalPreCheckPassed = false;
-                        
+
                         let nowTime = new Date().getTime();
                         // 5秒冷却机制
                         if (!appState.lastLaunchTime || (nowTime - appState.lastLaunchTime > 5000)) {
                             appState.lastLaunchTime = nowTime;
                             appState.launchRetryCount = (appState.launchRetryCount || 0) + 1;
-                            
+
                             if (appState.launchRetryCount >= 3) {
                                 console.error(`🚨 无障碍服务可能卡死，或目标应用无法拉起！`);
                                 ui.run(() => toastLog(`⚠️ 严重警告: 连续拉起失败，请检查无障碍服务或应用名称！`));
-                                appState.lastLaunchTime = nowTime + 10000; 
+                                appState.lastLaunchTime = nowTime + 10000;
                             } else {
                                 console.info(`🔄 守护生效：当前真实界面是 [${curName}]，准备拉起 [${targetVal}]...`);
                                 app.launchApp(targetVal) || app.launch(targetVal);
                             }
                         }
-                        
-                        if (Math.random() < 0.3) { 
+
+                        if (Math.random() < 0.3) {
                             console.verbose(`⏸️ 等待应用拉起... 过滤后判断当前处于: [${curName}]`);
                         }
                     }
@@ -2154,9 +2177,9 @@ function runSingleMonitorThread(sequence, sequenceKey) {
                 sleep(interval);
                 continue;
             } else {
-                appState.isMonitorBlocked = false; 
-                appState.lastLaunchTime = 0; 
-                appState.launchRetryCount = 0; 
+                appState.isMonitorBlocked = false;
+                appState.lastLaunchTime = 0;
+                appState.launchRetryCount = 0;
             }
 
             // ==========================================
@@ -2164,7 +2187,7 @@ function runSingleMonitorThread(sequence, sequenceKey) {
             // 放置在满足前置条件后，确保应用在前台时才计算有效超时
             // ==========================================
             let timeInState = new Date().getTime() - stateStartTime;
-            let globalTimeout = sequence.executionPolicy.fsmTimeout || 35000; 
+            let globalTimeout = sequence.executionPolicy.fsmTimeout || 35000;
             if (fsmState !== "DEFAULT" && timeInState > globalTimeout) {
                 logErrorToScreen(`🚨 FSM卡死兜底: 在状态 [${fsmState}] 停留超过 ${globalTimeout}ms，强制返回！`);
                 back(); // 强制按物理返回键
@@ -2208,7 +2231,7 @@ function runSingleMonitorThread(sequence, sequenceKey) {
                         let ocrResults = ocr.mlkit.detect(capturedImage);
                         let found = ocrResults.some(res => (res.label || res.text || "").includes(sequence.preCondition.value));
                         if (!found) globalPreCheckPassed = false;
-                    } 
+                    }
                     else if (sequence.preCondition.type === 'image') {
                         let preImgPath = files.join(CONSTANTS.FILES.IMAGE_DIR, sequence.preCondition.value);
                         if (files.exists(preImgPath)) {
@@ -2253,7 +2276,7 @@ function runSingleMonitorThread(sequence, sequenceKey) {
                         // 如果触发器要求了特定状态，而当前状态不符，直接跳过
                         // ==========================================
                         if (trigger.requiredState && trigger.requiredState.trim() !== "" && trigger.requiredState !== fsmState) {
-                            return; 
+                            return;
                         }
 
                         const triggerId = getTriggerId(trigger);
@@ -2302,11 +2325,11 @@ function runSingleMonitorThread(sequence, sequenceKey) {
                         }
                         // ==========================================
                         let foundLocation = null;
-                        
+
                         // --- 识别逻辑 ---
                         if (trigger.type === 'image') {
                             let template = threadImageCache[trigger.target]; // 先从缓存拿
-                            
+
                             try {
                                 if (!template) { // 如果缓存没有，才去硬盘读
                                     let imagePath = files.join(CONSTANTS.FILES.IMAGE_DIR, trigger.target);
@@ -2322,7 +2345,7 @@ function runSingleMonitorThread(sequence, sequenceKey) {
                                                 template = rawTemp;
                                             }
                                             // 存入缓存，下次循环直接秒用！
-                                            threadImageCache[trigger.target] = template; 
+                                            threadImageCache[trigger.target] = template;
                                         }
                                     }
                                 }
@@ -2399,7 +2422,7 @@ function runSingleMonitorThread(sequence, sequenceKey) {
                                     let subImg = null;
                                     try {
                                         subImg = images.clip(capturedImage, searchRegion[0], searchRegion[1], searchRegion[2], searchRegion[3]);
-                                        let ocrResults = ocr.mlkit.detect(subImg); 
+                                        let ocrResults = ocr.mlkit.detect(subImg);
                                         ocrTarget = ocrResults.find(res => (res.label || res.text || "").includes(trigger.target));
                                         if (ocrTarget) {
                                             ocrTarget.bounds.left += searchRegion[0];
@@ -2410,8 +2433,8 @@ function runSingleMonitorThread(sequence, sequenceKey) {
                                     } catch (e) { } finally { if (subImg) subImg.recycle(); }
                                 } else {
                                     // 全屏识别 (直接跑)
-            
-                                    let ocrResults = ocr.mlkit.detect(capturedImage); 
+
+                                    let ocrResults = ocr.mlkit.detect(capturedImage);
                                     ocrTarget = ocrResults.find(res => (res.label || res.text || "").includes(trigger.target));
                                 }
 
@@ -2467,7 +2490,7 @@ function runSingleMonitorThread(sequence, sequenceKey) {
                             if (trigger.cooldownMs > 0) {
                                 triggerCooldowns[triggerId] = new Date().getTime() + trigger.cooldownMs;
                             }
-                            
+
                             // ==========================================
                             // 🧠 FSM: 状态跳转
                             // 如果触发器触发成功，且设置了跳转状态，则更新全局状态
@@ -2508,7 +2531,7 @@ function runSingleMonitorThread(sequence, sequenceKey) {
                 let errStr = e.toString();
                 if (e instanceof java.lang.InterruptedException || errStr.indexOf("InterruptedException") !== -1 || threads.currentThread().isInterrupted()) {
                     console.info(`[${sequence.name}] 接收到中断信号，监控循环安全退出。`);
-                    break; 
+                    break;
                 }
                 logErrorToScreen(`监控线程 [${sequence.name}] 错误: ${errStr}`);
             }
@@ -2517,7 +2540,7 @@ function runSingleMonitorThread(sequence, sequenceKey) {
         clearAllMasks(); // <--- 新增：监控线程因任何原因(主动停止/异常)彻底结束前，撕掉残留的遮罩
         // <--- 新增：线程彻底结束前，一次性释放所有常驻内存的图片，避免内存泄漏
         for (let key in threadImageCache) {
-            try { if (threadImageCache[key]) threadImageCache[key].recycle(); } catch(e){}
+            try { if (threadImageCache[key]) threadImageCache[key].recycle(); } catch (e) { }
         }
         threadImageCache = {};
     });
@@ -2566,7 +2589,7 @@ function toggleMonitoring() {
 
 function stopMonitoring(message) {
     if (!appState.isMonitoring && Object.keys(appState.activeMonitors).length === 0) return;
-    
+
     clearAllMasks(); // 清理所有可能残留的遮罩
     appState.isMonitoring = false;
     appState.isMonitorBlocked = false; // 解除挂机等待状态
@@ -2587,9 +2610,9 @@ function stopMonitoring(message) {
 
     toast(message);
     logToScreen(message);
-    
+
     // 🟢 完美保留：原版的 UI 刷新逻辑
-    updateMonitorStatusUI(); 
+    updateMonitorStatusUI();
 }
 
 
@@ -2726,7 +2749,7 @@ function createControlPanel() {
             uiRefs.controlPanel.manageBtn.setText(String(appSettings.clickCounter || 0));
 
             // 增加一个时间戳标记，用来防误触
-            let lastResetTime = 0; 
+            let lastResetTime = 0;
 
             // 单击：立即加 1
             uiRefs.controlPanel.manageBtn.click(() => {
@@ -2752,8 +2775,8 @@ function createControlPanel() {
                 });
                 saveCurrentProfileThrottled();
                 toast("计数已归零");
-                
-                return true; 
+
+                return true;
             });
         }
     });
@@ -4214,32 +4237,32 @@ function showExecutionPolicyEditor(sequence, sequenceKey, onBackCallback) {
         <vertical padding="16">
             <text>运行模式:</text>
             <spinner id="mode" entries="序列 (可循环/被调用)|监控 (后台持续运行)" />
-            
+
             <vertical id="sequence_options">
                 <text>循环次数:</text>
                 <input id="loopCount" inputType="number" />
             </vertical>
-            
+
             <vertical id="monitor_options">
                 <text>扫描间隔 (ms):</text>
                 <input id="interval" inputType="number" />
-                
-                <text text="FSM 状态兜底超时 (ms):" marginTop="5"/>
+
+                <text text="FSM 状态兜底超时 (ms):" marginTop="5" />
                 <input id="fsmTimeout" hint="默认 35000 (35秒)" inputType="number" />
             </vertical>
 
-            <View w="*" h="1dp" bg="#E0E0E0" margin="0 10"/>
+            <View w="*" h="1dp" bg="#E0E0E0" margin="0 10" />
 
-            <text text="全局前置条件 (仅在满足时运行)" textStyle="bold" textColor="{{CONSTANTS.UI.THEME.ACCENT_GRADIENT_START}}"/>
+            <text text="全局前置条件 (仅在满足时运行)" textStyle="bold" textColor="{{CONSTANTS.UI.THEME.ACCENT_GRADIENT_START}}" />
             <horizontal gravity="center_vertical">
-                <checkbox id="preConditionEnabled" text="启用拦截" textColor="{{CONSTANTS.UI.THEME.PRIMARY_TEXT}}"/>
+                <checkbox id="preConditionEnabled" text="启用拦截" textColor="{{CONSTANTS.UI.THEME.PRIMARY_TEXT}}" />
                 {/* 下拉框文字改为了“当前应用名称” */}
-                <spinner id="preConditionType" entries="当前应用名称|页面包含文字|页面包含图片" layout_weight="1" visibility="gone"/>
+                <spinner id="preConditionType" entries="当前应用名称|页面包含文字|页面包含图片" layout_weight="1" visibility="gone" />
             </horizontal>
             <vertical id="preConditionValueContainer" visibility="gone">
                 <horizontal gravity="center_vertical">
                     {/* 提示语改为输入应用名称，去掉了复杂的按钮 */}
-                    <input id="preConditionValue" hint="输入应用名称 (如: 闲鱼)" layout_weight="1" textSize="14sp" singleLine="true"/>
+                    <input id="preConditionValue" hint="输入应用名称 (如: 闲鱼)" layout_weight="1" textSize="14sp" singleLine="true" />
                 </horizontal>
             </vertical>
 
@@ -4251,7 +4274,7 @@ function showExecutionPolicyEditor(sequence, sequenceKey, onBackCallback) {
     view.mode.setSelection(currentModeIndex > -1 ? currentModeIndex : 0);
     view.loopCount.setText(String(policy.loopCount || 1));
     view.interval.setText(String(policy.interval || 1000));
-    
+
     // 🌟 加载 FSM 超时
     view.fsmTimeout.setText(String(policy.fsmTimeout || 35000));
 
@@ -4288,7 +4311,7 @@ function showExecutionPolicyEditor(sequence, sequenceKey, onBackCallback) {
         policy.mode = selectedMode;
         policy.loopCount = parseInt(view.loopCount.getText().toString()) || 1;
         policy.interval = parseInt(view.interval.getText().toString()) || 1000;
-        
+
         // 🌟 保存 FSM 超时
         policy.fsmTimeout = parseInt(view.fsmTimeout.getText().toString()) || 35000;
         delete policy.dynamic;
@@ -4701,7 +4724,23 @@ function showTriggerEditor(trigger, sequence, sequenceKey, onBackCallback) {
             <text>类型:</text><spinner id="actionType" entries="点击目标|执行返回|跳过(无操作)|滑动|启动App|贴上遮罩" />
             <text>延迟 (ms):</text><input id="actionDelayMs" inputType="number" />
             <vertical id="click_offset_fields" visibility="gone">
-                <horizontal><text>OffX:</text><input id="click_offsetX" inputType="numberSigned" layout_weight="1"/><text>OffY:</text><input id="click_offsetY" inputType="numberSigned" layout_weight="1"/></horizontal>
+                <horizontal>
+                    <text>X模式:</text>
+                    <spinner id="click_offsetModeX"
+                        entries="中心偏移|固定坐标"/>
+                    <input id="click_offsetX"
+                        inputType="numberSigned"
+                        layout_weight="1"/>
+                </horizontal>
+
+                <horizontal>
+                    <text>Y模式:</text>
+                    <spinner id="click_offsetModeY"
+                        entries="中心偏移|固定坐标"/>
+                    <input id="click_offsetY"
+                        inputType="numberSigned"
+                        layout_weight="1"/>
+                </horizontal>
             </vertical>
             <vertical id="swipe_fields" visibility="gone">
                 <text>滑动模式:</text><spinner id="swipeMode" entries="向量 (从目标中心)|坐标 (固定位置)" />
@@ -4776,7 +4815,7 @@ function showTriggerEditor(trigger, sequence, sequenceKey, onBackCallback) {
         view.image_options.setVisibility(isImage ? 0 : 8);
         view.browse_trigger_image.setVisibility(isImage ? 0 : 8);
         view.ocr_options.setVisibility(isOcr ? 0 : 8);
-        view.search_area_label.setVisibility(isTimer|| isTime ? 8 : 0);
+        view.search_area_label.setVisibility(isTimer || isTime ? 8 : 0);
         view.sa_x1.setVisibility(isTimer || isTime ? 8 : 0); view.sa_y1.setVisibility(isTimer || isTime ? 8 : 0);
         view.sa_x2.setVisibility(isTimer || isTime ? 8 : 0); view.sa_y2.setVisibility(isTimer || isTime ? 8 : 0);
         view.cache_padding_input.setVisibility(isTimer || isTime ? 8 : 0);
@@ -4822,8 +4861,18 @@ function showTriggerEditor(trigger, sequence, sequenceKey, onBackCallback) {
         view.swipe_fields.setVisibility(pos === 3 ? 0 : 8);
         view.launch_app_fields.setVisibility(pos === 4 ? 0 : 8);
         if (pos === 0) { // Click
-            view.click_offsetX.setText(String(currentTrigger.action.offsetX || 0));
-            view.click_offsetY.setText(String(currentTrigger.action.offsetY || 0));
+            const action = currentTrigger.action || {};
+
+            view.click_offsetX.setText(String(action.offsetX || 0));
+            view.click_offsetY.setText(String(action.offsetY || 0));
+
+            // 回显 X、Y 轴模式；旧配置默认中心偏移
+            view.click_offsetModeX.setSelection(
+                action.offsetModeX === 'fixed' ? 1 : 0
+            );
+            view.click_offsetModeY.setSelection(
+                action.offsetModeY === 'fixed' ? 1 : 0
+            );
         } else if (pos === 3) { // Swipe
             const isCoords = !!currentTrigger.action.swipeCoords || !currentTrigger.action.swipeVector;
             view.swipeMode.setSelection(isCoords ? 1 : 0);
@@ -4901,8 +4950,19 @@ function showTriggerEditor(trigger, sequence, sequenceKey, onBackCallback) {
 
         switch (currentTypeStr) {
             case 'click':
-                actionObj.offsetX = parseInt(view.click_offsetX.getText().toString()) || 0;
-                actionObj.offsetY = parseInt(view.click_offsetY.getText().toString()) || 0;
+                actionObj.offsetX =
+                    parseInt(view.click_offsetX.getText().toString()) || 0;
+
+                actionObj.offsetY =
+                    parseInt(view.click_offsetY.getText().toString()) || 0;
+
+                actionObj.offsetModeX =
+                    view.click_offsetModeX.getSelectedItemPosition() === 1
+                        ? 'fixed' : 'center';
+
+                actionObj.offsetModeY =
+                    view.click_offsetModeY.getSelectedItemPosition() === 1
+                        ? 'fixed' : 'center';
                 break;
             case 'swipe':
                 const isCoords = view.swipeMode.getSelectedItemPosition() === 1;
@@ -4960,7 +5020,7 @@ function showTriggerEditor(trigger, sequence, sequenceKey, onBackCallback) {
 
         // --- 保存置顶优先 ---
         newTriggerData.isTopPriority = view.isTopPriority.isChecked();
-        
+
         // --- 保存 FSM 数据 ---
         newTriggerData.requiredState = view.requiredState.getText().toString().trim();
         newTriggerData.nextState = view.nextState.getText().toString().trim();
@@ -5066,10 +5126,27 @@ function showTaskEditor(task, taskList, sequenceKey, onSaveCallback) {
                 <text text="成功后操作 (主动作):" marginTop="10" textStyle="bold"/>
                 <spinner id="ocr_onSuccessAction" entries="点击找到的文本|执行返回|跳过(无操作)" />
                 
-                <horizontal id="ocr_click_offset_fields">
-                    <text>点击偏移:</text>
-                    <input id="ocr_offsetX" hint="X" inputType="numberSigned" w="60dp"/><input id="ocr_offsetY" hint="Y" inputType="numberSigned" w="60dp"/>
-                </horizontal>
+                <vertical id="ocr_click_offset_fields">
+                    <horizontal>
+                        <text>X模式:</text>
+                        <spinner id="ocr_offsetModeX"
+                            entries="中心偏移|固定坐标"/>
+                        <input id="ocr_offsetX"
+                            hint="偏移/坐标"
+                            inputType="numberSigned"
+                            w="70dp"/>
+                    </horizontal>
+
+                    <horizontal>
+                        <text>Y模式:</text>
+                        <spinner id="ocr_offsetModeY"
+                            entries="中心偏移|固定坐标"/>
+                        <input id="ocr_offsetY"
+                            hint="偏移/坐标"
+                            inputType="numberSigned"
+                            w="70dp"/>
+                    </horizontal>
+                </vertical>
 
                 <horizontal marginTop="5" gravity="center_vertical">
                     <text>后续操作:</text>
@@ -5103,10 +5180,27 @@ function showTaskEditor(task, taskList, sequenceKey, onSaveCallback) {
                 <text text="成功后操作 (主动作):" marginTop="10" textStyle="bold"/>
                 <spinner id="image_onSuccessAction" entries="点击找到的图片|执行返回|跳过(无操作)" />
                 
-                <horizontal id="image_click_offset_fields">
-                    <text>点击偏移:</text>
-                    <input id="image_offsetX" hint="X" inputType="numberSigned" w="60dp"/><input id="image_offsetY" hint="Y" inputType="numberSigned" w="60dp"/>
-                </horizontal>
+                <vertical id="image_click_offset_fields">
+                    <horizontal>
+                        <text>X模式:</text>
+                        <spinner id="image_offsetModeX"
+                            entries="中心偏移|固定坐标"/>
+                        <input id="image_offsetX"
+                            hint="偏移/坐标"
+                            inputType="numberSigned"
+                            w="70dp"/>
+                    </horizontal>
+
+                    <horizontal>
+                        <text>Y模式:</text>
+                        <spinner id="image_offsetModeY"
+                            entries="中心偏移|固定坐标"/>
+                        <input id="image_offsetY"
+                            hint="偏移/坐标"
+                            inputType="numberSigned"
+                            w="70dp"/>
+                    </horizontal>
+                </vertical>
 
                 <horizontal marginTop="5" gravity="center_vertical">
                     <text>后续操作:</text>
@@ -5197,8 +5291,12 @@ function showTaskEditor(task, taskList, sequenceKey, onSaveCallback) {
         case 'wait_time': view.wait_targetTime.setText(task.targetTime || "08:30:00"); break;
         case 'timer': view.timer_name.setText(task.timerName || ''); view.timer_duration.setText(String(task.duration || 10000)); break;
         case 'click':
-            view.click_x.setText(String(task.x || 0)); view.click_y.setText(String(task.y || 0));
-            view.click_offsetX.setText(String(task.offsetX || 0)); view.click_offsetY.setText(String(task.offsetY || 0));
+            // 普通点击任务使用屏幕绝对坐标，不使用识别中心模式
+            view.click_x.setText(String(task.x || 0));
+            view.click_y.setText(String(task.y || 0));
+
+            view.click_offsetX.setText(String(task.offsetX || 0));
+            view.click_offsetY.setText(String(task.offsetY || 0));
             break;
         case 'swipe':
             view.swipe_startX.setText(String(task.startX || 0)); view.swipe_startY.setText(String(task.startY || 0));
@@ -5215,8 +5313,19 @@ function showTaskEditor(task, taskList, sequenceKey, onSaveCallback) {
             const ocrAction = (task.onSuccess && task.onSuccess.action) || 'click';
             view.ocr_onSuccessAction.setSelection(ocrActionMap[ocrAction] || 0);
 
-            view.ocr_offsetX.setText(String((task.onSuccess && task.onSuccess.offsetX) || 0));
-            view.ocr_offsetY.setText(String((task.onSuccess && task.onSuccess.offsetY) || 0));
+            view.ocr_offsetX.setText(
+                String((task.onSuccess && task.onSuccess.offsetX) || 0)
+            );
+            view.ocr_offsetY.setText(
+                String((task.onSuccess && task.onSuccess.offsetY) || 0)
+            );
+
+            view.ocr_offsetModeX.setSelection(
+                task.onSuccess && task.onSuccess.offsetModeX === 'fixed' ? 1 : 0
+            );
+            view.ocr_offsetModeY.setSelection(
+                task.onSuccess && task.onSuccess.offsetModeY === 'fixed' ? 1 : 0
+            );
 
             // 监听主动作变化 -> 隐藏/显示偏移
             view.ocr_onSuccessAction.setOnItemSelectedListener({
@@ -5279,8 +5388,19 @@ function showTaskEditor(task, taskList, sequenceKey, onSaveCallback) {
             const imgAction = (task.onSuccess && task.onSuccess.action) || 'click';
             view.image_onSuccessAction.setSelection(imgActionMap[imgAction] || 0);
 
-            view.image_offsetX.setText(String((task.onSuccess && task.onSuccess.offsetX) || 0));
-            view.image_offsetY.setText(String((task.onSuccess && task.onSuccess.offsetY) || 0));
+            view.image_offsetX.setText(
+                String((task.onSuccess && task.onSuccess.offsetX) || 0)
+            );
+            view.image_offsetY.setText(
+                String((task.onSuccess && task.onSuccess.offsetY) || 0)
+            );
+
+            view.image_offsetModeX.setSelection(
+                task.onSuccess && task.onSuccess.offsetModeX === 'fixed' ? 1 : 0
+            );
+            view.image_offsetModeY.setSelection(
+                task.onSuccess && task.onSuccess.offsetModeY === 'fixed' ? 1 : 0
+            );
 
             view.image_onSuccessAction.setOnItemSelectedListener({
                 onItemSelected: (p, v, pos, id) => { view.image_click_offset_fields.setVisibility(pos === 0 ? 0 : 8); }
@@ -5452,7 +5572,15 @@ function showTaskEditor(task, taskList, sequenceKey, onSaveCallback) {
                     task.onSuccess = {
                         action: ocrActions[view.ocr_onSuccessAction.getSelectedItemPosition()],
                         offsetX: parseInt(view.ocr_offsetX.getText().toString()) || 0,
-                        offsetY: parseInt(view.ocr_offsetY.getText().toString()) || 0
+                        offsetY: parseInt(view.ocr_offsetY.getText().toString()) || 0,
+
+                        offsetModeX:
+                            view.ocr_offsetModeX.getSelectedItemPosition() === 1
+                                ? 'fixed' : 'center',
+
+                        offsetModeY:
+                            view.ocr_offsetModeY.getSelectedItemPosition() === 1
+                                ? 'fixed' : 'center'
                     };
 
                     // 保存后续动作 (After)
@@ -5489,7 +5617,15 @@ function showTaskEditor(task, taskList, sequenceKey, onSaveCallback) {
                     task.onSuccess = {
                         action: imgActions[view.image_onSuccessAction.getSelectedItemPosition()],
                         offsetX: parseInt(view.image_offsetX.getText().toString()) || 0,
-                        offsetY: parseInt(view.image_offsetY.getText().toString()) || 0
+                        offsetY: parseInt(view.image_offsetY.getText().toString()) || 0,
+
+                        offsetModeX:
+                            view.image_offsetModeX.getSelectedItemPosition() === 1
+                                ? 'fixed' : 'center',
+
+                        offsetModeY:
+                            view.image_offsetModeY.getSelectedItemPosition() === 1
+                                ? 'fixed' : 'center'
                     };
 
                     // 保存后续动作
@@ -5639,12 +5775,12 @@ function captureAndProcessScreen() {
                 if (typeof images.stopScreenCapture === 'function') {
                     images.stopScreenCapture();
                 }
-                
+
                 // 2. 核心修复：坚决不使用 app.launch() 跳转回主界面！
                 // 而是优雅地调用脚本自带的停止函数，让悬浮窗恢复到“未运行”状态
                 if (typeof stopMonitoring === 'function') {
                     // 在 UI 线程更新状态，防止线程冲突
-                    ui.run(function() {
+                    ui.run(function () {
                         stopMonitoring("截图权限失效(屏幕旋转)");
                         toastLog("🔄 屏幕已旋转，截图权限失效。\n请直接点击悬浮窗的 ▶️ 播放键 重新开始！");
                     });
@@ -5669,7 +5805,7 @@ function captureAndProcessScreen() {
 
     try {
         let gray = images.grayscale(raw);
-        raw.recycle(); 
+        raw.recycle();
         return gray;
     } catch (e) {
         logErrorToScreen("灰度化失败: " + e);
