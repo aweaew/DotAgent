@@ -234,7 +234,7 @@ function reorderByPriority(sequence, triggers) {
 const __WORK_DIR = files.join(files.getSdcardPath(), "Download", "DotAgent_WorkSpace");
 
 const CONSTANTS = {
-    VERSION: "5.4.5 添加点击偏移固定坐标",
+    VERSION: "5.4.5 添加固定坐标修改pq维护逻辑",
     UI: {
         LONG_PRESS_DURATION_MS: 800,
         CLICK_DURATION_MS: 300,
@@ -2075,7 +2075,6 @@ function runSingleMonitorThread(sequence, sequenceKey) {
         sleep(1000);
         if (threads.currentThread().isInterrupted()) return;
 
-        let __triggersSig = __stableHash(sequence.triggers || []);
         const interval = sequence.executionPolicy.interval || 1000;
         let triggerCooldowns = {};
         let threadImageCache = {}; // <--- 新增：监控线程专用的图片内存缓存
@@ -2089,24 +2088,15 @@ function runSingleMonitorThread(sequence, sequenceKey) {
         // --- 2. 主循环 ---
         while (!threads.currentThread().isInterrupted()) {
 
-            // (PQ 维护逻辑保持不变)
+            // (精简版 PQ 维护逻辑：移除全量 JSON 序列化哈希计算)
             try {
-                try { cleanupPriorityQueue(sequence); } catch (e) { }
-                const __curSig = __stableHash(sequence.triggers || []);
-                if (__curSig !== __triggersSig) {
-                    __triggersSig = __curSig;
-                    try { cleanupPriorityQueue(sequence); } catch (e) { }
-                    try {
-                        const liveIds = new Set(((sequence.triggers || [])).map(getTriggerId));
-                        Object.keys(triggerCooldowns || {}).forEach(k => { if (!liveIds.has(k)) delete triggerCooldowns[k]; });
-                    } catch (e) { }
-                }
                 var __pqObj = tryLoadPriorityQueueQuickIfNewer(sequence);
                 if (__pqObj && Array.isArray(__pqObj.priorityQueue)) {
                     sequence.priorityQueue = __pqObj.priorityQueue.slice();
                     sequence.__priorityVersion = (sequence.__priorityVersion || 0) + 1;
                 }
             } catch (e) { }
+
             // ==========================================
             // 🟢 新增 1：序列级前置条件 (双向识别 + 防假死 + 🌟防桌面干扰滤镜)
             // ==========================================
