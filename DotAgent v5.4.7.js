@@ -396,7 +396,6 @@ function createVisualMask(x, y, width, height) {
         log(`已在坐标 (${x}, ${y}) 处贴上物理遮罩`);
     });
 }
-
 /**
  * 撕掉所有贴上去的遮罩
  */
@@ -625,7 +624,12 @@ function switchView(viewToShow) {
 switchView(ui.graphicalSettingsView);
 
 ui.graphicalTabBtn.click(() => switchView(ui.graphicalSettingsView));
-ui.jsonTabBtn.click(() => switchView(ui.jsonEditorView));
+ui.jsonTabBtn.click(() => {
+    switchView(ui.jsonEditorView);
+    if (typeof displayConfigInEditor === "function") {
+        displayConfigInEditor();
+    }
+});
 ui.logTabBtn.click(() => switchView(ui.logViewContainer));
 ui.errorLogTabBtn.click(() => switchView(ui.errorLogViewContainer));
 // --- 在这里添加新代码块 ---
@@ -2856,6 +2860,9 @@ function createControlPanel() {
     let tickCount = 0;
 
     appState.ui.systemTimeTimer = setInterval(() => {
+        if (typeof clampAllFloatiesOnOrientationChange === "function") {
+            clampAllFloatiesOnOrientationChange();
+        }
         if (uiRefs.controlPanel && uiRefs.controlPanel.systemTimeText && uiRefs.controlPanel.statusText) {
 
             tickCount++;
@@ -6193,17 +6200,100 @@ function showClickDot(x, y) {
 function closeTaskVisuals() { uiRefs.taskVisuals.forEach(v => { if (v.window) v.window.close(); if (v.startWindow) v.startWindow.close(); if (v.endWindow) v.endWindow.close(); }); uiRefs.taskVisuals = []; }
 function applyButtonVisibility() { if (!uiRefs.controlPanel || !uiRefs.controlPanel.buttonsContainer) return; let visibility = (appSettings.controlButtonsHidden === true) ? 8 : 0; ui.run(() => { if (uiRefs.controlPanel && uiRefs.controlPanel.buttonsContainer) uiRefs.controlPanel.buttonsContainer.setVisibility(visibility); }); }
 function toggleControlButtonsVisibility() { appSettings.controlButtonsHidden = !appSettings.controlButtonsHidden; applyButtonVisibility(); saveCurrentProfileThrottled(); updateProfileNameDisplay(); toast(appSettings.controlButtonsHidden ? "按钮已隐藏 (单击头部可恢复)" : "按钮已显示"); }
+function getCurrentScreenSize() {
+    let w = 0, h = 0;
+    try {
+        const dm = context.getResources().getDisplayMetrics();
+        w = dm.widthPixels || 0;
+        h = dm.heightPixels || 0;
+    } catch (e) {}
+    if (!w || !h) {
+        w = device.width;
+        h = device.height;
+    }
+    return { width: w, height: h };
+}
+
+function clampFloatyToScreen(win, margin) {
+    if (!win) return false;
+    margin = (typeof margin === "number") ? margin : 16;
+    const screen = getCurrentScreenSize();
+    const screenW = screen.width;
+    const screenH = screen.height;
+    if (!screenW || !screenH) return false;
+
+    let winX = 0, winY = 0, winW = 0, winH = 0;
+    try {
+        winX = win.getX();
+        winY = win.getY();
+        winW = win.getWidth();
+        winH = win.getHeight();
+    } catch (e) {
+        return false;
+    }
+
+    if (winW <= 0) winW = Math.min(120, screenW);
+    if (winH <= 0) winH = Math.min(120, screenH);
+
+    const maxX = Math.max(0, screenW - Math.min(winW, screenW));
+    const maxY = Math.max(0, screenH - Math.min(winH, screenH));
+    const safeMaxX = Math.max(0, screenW - margin);
+    const targetX = Math.min(Math.max(0, winX), Math.min(maxX, safeMaxX));
+    const targetY = Math.min(Math.max(0, winY), maxY);
+
+    if (Math.abs(targetX - winX) > 2 || Math.abs(targetY - winY) > 2) {
+        try {
+            win.setPosition(Math.round(targetX), Math.round(targetY));
+            return true;
+        } catch (e) {}
+    }
+    return false;
+}
+
+function clampAllFloatiesOnOrientationChange() {
+    if (!appState.isFloatyCreated) return;
+    const screen = getCurrentScreenSize();
+    const key = screen.width + "x" + screen.height;
+    if (appState._lastScreenKey === key) return;
+    appState._lastScreenKey = key;
+
+    ui.run(() => {
+        const panelChanged = clampFloatyToScreen(uiRefs.controlPanel, 60);
+        const targetChanged = clampFloatyToScreen(uiRefs.targetView, 40);
+
+        let visualChanged = false;
+        if (Array.isArray(uiRefs.taskVisuals)) {
+            uiRefs.taskVisuals.forEach(v => {
+                if (!v) return;
+                if (v.window && clampFloatyToScreen(v.window, 30)) visualChanged = true;
+                if (v.startWindow && clampFloatyToScreen(v.startWindow, 30)) visualChanged = true;
+                if (v.endWindow && clampFloatyToScreen(v.endWindow, 30)) visualChanged = true;
+            });
+        }
+
+        if (panelChanged && uiRefs.controlPanel) {
+            appSettings.controlPanelPos = {
+                x: uiRefs.controlPanel.getX(),
+                y: uiRefs.controlPanel.getY()
+            };
+            updatePositionDisplay();
+        }
+        if (targetChanged && uiRefs.targetView) {
+            appSettings.mainTargetPos = {
+                x: uiRefs.targetView.getX(),
+                y: uiRefs.targetView.getY()
+            };
+        }
+        syncRedDotPosition();
+        if (panelChanged || targetChanged || visualChanged) {
+            saveCurrentProfileThrottled(500);
+        }
+    });
+}
+
 function validateAndResetWindowPosition(windowInstance) {
     if (!windowInstance) return;
-    const screenW = device.width; const screenH = device.height;
-    let winX = windowInstance.getX(); let winY = windowInstance.getY();
-    const winW = windowInstance.getWidth(); const winH = windowInstance.getHeight();
-    if (winW <= 0 || winH <= 0) return;
-    let newX = Math.max(0, Math.min(winX, screenW - winW));
-    let newY = Math.max(0, Math.min(winY, screenH - winH));
-    if (newX !== winX || newY !== winY) {
-        windowInstance.setPosition(newX, newY);
-    }
+    clampFloatyToScreen(windowInstance, 24);
 }
 function refreshAllUI() {
     // 1. 刷新主界面设置输入框 (确保切换方案后，设置页显示新数据)
@@ -6226,6 +6316,8 @@ function refreshAllUI() {
             if (uiRefs.controlPanel && appSettings.controlPanelPos) { uiRefs.controlPanel.setPosition(appSettings.controlPanelPos.x, appSettings.controlPanelPos.y); }
             validateAndResetWindowPosition(uiRefs.targetView);
             validateAndResetWindowPosition(uiRefs.controlPanel);
+            appState._lastScreenKey = null;
+            clampAllFloatiesOnOrientationChange();
             syncRedDotPosition();
             applyButtonVisibility();
             updateProfileNameDisplay();
@@ -6966,7 +7058,16 @@ function showProfileManager() {
 
     populateSequenceListRefined(dialogView.sequenceListContainer);
 }
-function displayConfigInEditor() { if (!ui.configEditor) return; const config = { version: CONSTANTS.VERSION, settings: appSettings, sequences: sequences }; ui.run(() => { ui.configEditor.setText(JSON.stringify(config, null, 2)); }); }
+function displayConfigInEditor() {
+    if (!ui.configEditor) return;
+    const config = { version: CONSTANTS.VERSION, settings: appSettings, sequences: sequences };
+    const text = JSON.stringify(config, null, 2);
+    ui.run(() => {
+        if (!ui.configEditor.hasFocus()) {
+            ui.configEditor.setText(text);
+        }
+    });
+}
 function showImportExportDialog() { dialogs.select("导入/导出当前方案", ["导入 (覆盖当前)", "导出"]).then(i => { if (i < 0) return; if (i === 0) { importConfiguration(); } else if (i === 1) { exportConfiguration(); } }); }
 function exportConfiguration() { threads.start(function () { if (!checkStoragePermissions()) { return; } try { const configStr = JSON.stringify({ version: CONSTANTS.VERSION, settings: appSettings, sequences: sequences }, null, 2); const backupDirName = "点点特工备份"; const backupPath = files.join(files.getSdcardPath(), backupDirName); files.ensureDir(backupPath); const defaultFileName = currentProfileName.replace(CONSTANTS.FILES.PROFILE_PREFIX, 'export_'); const defaultPath = files.join(backupPath, defaultFileName); dialogs.alert("导出当前方案", `方案将保存到公共目录。\n\n路径: ${defaultPath}`).then(() => { files.write(defaultPath, configStr); ui.run(() => toast("方案已成功导出！")); logToScreen(`方案已导出到 ${defaultPath}`); }); } catch (e) { ui.run(() => toast("导出失败: " + e)); logErrorToScreen(`导出失败: ${e}`); } }); }
 
@@ -7080,7 +7181,7 @@ function closeAllAndExit() {
         try { if (uiRefs.redDot) { uiRefs.redDot.close(); uiRefs.redDot = null; } } catch (e) {}
         try { if (uiRefs.controlPanel) { uiRefs.controlPanel.close(); uiRefs.controlPanel = null; } } catch (e) {}
         appState.isFloatyCreated = false;
-        
+        appState._lastScreenKey = null;
     });
     try { exit(); } catch (e) {}
 }
