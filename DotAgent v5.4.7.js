@@ -711,27 +711,29 @@ events.on("activity_result", (requestCode, resultCode, data) => {
 
     // ... (events.on("activity_result", ... 内部) ...
 
+    const tempCropPath = files.join(files.getSdcardPath(), "Pictures", CONSTANTS.TEMP_FILES.CROP_OUTPUT);
+
     // 步骤 1: 用户从相册 "选择" 完毕
     if (requestCode == CONSTANTS.REQUEST_CODES.NEW_IMAGE_SELECT) {
-        let uri = data.getData();
+        let uri = data && data.getData ? data.getData() : null;
         if (!uri) {
             toast("选择图片失败");
             return;
         }
 
         try {
-            // 1. 获取权限
-            context.getContentResolver().takePersistableUriPermission(uri, flags);
-            appState.ui.pendingCropUri = uri; // 存储待裁剪的URI
+            try {
+                context.getContentResolver().takePersistableUriPermission(uri, flags);
+            } catch (permErr) {}
+            appState.ui.pendingCropUri = uri;
 
-            // 2. 准备临时文件
-            cleanupTempCropFile();
-            let tempCroppedFile = new java.io.File(files.cwd(), CONSTANTS.TEMP_FILES.CROP_OUTPUT);
+            if (files.exists(tempCropPath)) files.remove(tempCropPath);
+            files.ensureDir(tempCropPath);
+            let tempCroppedFile = new java.io.File(tempCropPath);
             let outputUri = android.net.Uri.fromFile(tempCroppedFile);
 
-            // 3. 立即启动 "系统裁剪" (由主窗口发起，100%稳定)
             let intent = new android.content.Intent("com.android.camera.action.CROP");
-            intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             intent.setDataAndType(uri, "image/*");
             intent.putExtra("crop", "true");
             intent.putExtra("scale", true);
@@ -740,55 +742,59 @@ events.on("activity_result", (requestCode, resultCode, data) => {
             intent.putExtra("outputFormat", android.graphics.Bitmap.CompressFormat.JPEG.toString());
 
             activity.startActivityForResult(intent, CONSTANTS.REQUEST_CODES.NEW_IMAGE_CROP);
-
         } catch (e) {
             logErrorToScreen("启动裁剪器失败: " + e);
             toast("启动裁剪器失败");
-            appState.ui.pendingCropUri = null; // 重置
+            appState.ui.pendingCropUri = null;
         }
     }
 
     // 步骤 2: 用户 "裁剪" 完毕
     else if (requestCode == CONSTANTS.REQUEST_CODES.NEW_IMAGE_CROP) {
+        const hasTemp = files.exists(tempCropPath);
+        const fallbackUri = appState.ui.pendingCropUri;
 
-        let tempCroppedFile = new java.io.File(files.cwd(), CONSTANTS.TEMP_FILES.CROP_OUTPUT);
-
-        if (!files.exists(tempCroppedFile.getAbsolutePath())) {
+        if (!hasTemp && !fallbackUri) {
             toast("裁剪失败：未找到临时文件。");
-            appState.ui.pendingCropUri = null; // 重置
             return;
         }
 
-        // (使用线程，防止保存操作卡住UI)
         threads.start(function () {
             try {
-                // 1. 读取裁剪后的临时JPG
-                let img = images.read(tempCroppedFile.getAbsolutePath());
+                let img = null;
+                if (hasTemp) {
+                    img = images.read(tempCropPath);
+                } else if (fallbackUri) {
+                    let stream = context.getContentResolver().openInputStream(fallbackUri);
+                    if (stream) {
+                        let bmp = android.graphics.BitmapFactory.decodeStream(stream);
+                        stream.close();
+                        if (bmp) img = images.fromBitmap(bmp);
+                    }
+                    logToScreen("未生成裁剪临时文件，已兜底读取原图");
+                }
                 if (!img) { throw new Error("读取裁剪图片失败"); }
 
-                // 2. 生成新文件名并保存到 'images' 目录
                 files.ensureDir(CONSTANTS.FILES.IMAGE_DIR);
-                const newName = "img_" + new Date().getTime() + ".png"; // 自动命名
+                const newName = "img_" + new Date().getTime() + ".png";
                 let finalPath = files.join(CONSTANTS.FILES.IMAGE_DIR, newName);
 
-                let success = images.save(img, finalPath, "png"); // 转换为PNG
+                let success = images.save(img, finalPath, "png");
                 img.recycle();
 
                 if (!success) { throw new Error("保存为 PNG 格式失败"); }
 
-                // 3. 【V7 核心】: 裁剪成功后, 在主窗口用 "弹窗" 提示用户
                 ui.run(() => {
                     dialogs.alert("新建图片成功",
                         "图片已成功保存到 'images' 文件夹中：\n\n" + newName +
                         "\n\n您现在可以在“编辑任务”或“编辑触发器”中选择它。"
                     );
                 });
-
             } catch (e) {
                 logErrorToScreen("保存裁剪图片失败: " + e);
                 toast("保存裁剪图片失败: " + e.message);
             } finally {
-                // 4. 清理
+                if (files.exists(tempCropPath)) files.remove(tempCropPath);
                 cleanupTempCropFile();
                 appState.ui.pendingCropUri = null;
             }
@@ -2142,6 +2148,7 @@ function rotateArray(arr, start) {
 }
 
 function runSingleMonitorThread(sequence, sequenceKey) {
+
     let monitorThreadId = "monitor_" + sequenceKey + "_" + new Date().getTime();
 
     let monitorThread = threads.start(function () {
@@ -2279,7 +2286,6 @@ function runSingleMonitorThread(sequence, sequenceKey) {
                         continue;
                     }
                     sequence._failCount = 0;
-
                     // ==========================================
                     // 🟢 新增 2：序列级前置条件 (需截图检查，如 OCR/找图)
                     // ==========================================
