@@ -279,7 +279,7 @@ function reorderByPriority(sequence, triggers) {
 const __WORK_DIR = files.join(files.getSdcardPath(), "Download", "DotAgent_WorkSpace");
 
 const CONSTANTS = {
-    VERSION: "5.4.7 内存泄漏",
+    VERSION: "5.4.8 添加最近应用切换",
     UI: {
         LONG_PRESS_DURATION_MS: 800,
         CLICK_DURATION_MS: 300,
@@ -364,6 +364,7 @@ let appState = {
     threads: {},
     activeMonitors: {},
     timers: {},
+    taskHistory: [], // <--- 【新增】记录主屏最近的两个应用
     ui: {
         instructionWindow: null,
         tutorialWindow: null,
@@ -1242,6 +1243,53 @@ function isBusy() {
     return false;
 }
 
+// 1. 定义需要忽略的包名（桌面、系统UI、脚本自身，以及电脑副屏运行的拼多多）
+const IGNORED_SWITCH_PKGS = [
+    "com.android.systemui",
+    "com.xunmeng.pinduoduo", // 排除副屏的拼多多，防止抢占主屏切换名额
+    context.getPackageName()
+];
+
+function recordMainScreenTask() {
+    let pkg = currentPackage();
+    let act = currentActivity();
+    if (!pkg || pkg.includes("launcher") || IGNORED_SWITCH_PKGS.includes(pkg)) {
+        return;
+    }
+    let idx = appState.taskHistory.findIndex(t => t.pkg === pkg);
+    if (idx !== -1) {
+        appState.taskHistory[idx].act = act;
+    } else {
+        appState.taskHistory.push({ pkg: pkg, act: act });
+        logToScreen(`已记忆主屏应用 [${appState.taskHistory.length}/2]: ${app.getAppName(pkg) || pkg}`);
+        if (appState.taskHistory.length > 2) {
+            appState.taskHistory.shift();
+        }
+    }
+}
+
+function seamlessSwitchMainApps() {
+    let w = getRealWidth();
+    let h = getRealHeight();
+    
+    // 在屏幕最底部边缘（距离底边约 15 像素）从左向右快速短距离滑动
+    // 这相当于原生全面屏手势的“底部横滑切换上一个应用”，不会触发多任务卡片界面
+    let y = h - 15;
+    let startX = Math.round(w * 0.2);
+    let endX = Math.round(w * 0.65);
+
+    logToScreen(`执行底部横滑切换前一个应用: (${startX}, ${y}) -> (${endX}, ${y})`);
+    try {
+        gestures([0, 120, [startX, y], [endX, y]]);
+    } catch (e) {
+        swipe(startX, y, endX, y, 120);
+    }
+}
+
+
+
+
+
 function executeSequence(tasksToRun, sourceName, contextType, depth) {
     depth = depth || 0;
     if (depth > 50) {
@@ -1765,6 +1813,13 @@ function executeSequence(tasksToRun, sourceName, contextType, depth) {
             case 'recents': {
                 logToScreen(`[${sourceName}] 执行任务 ${i + 1}: ${taskName}`);
                 recents();
+                sleep(appSettings.clickDelayMs);
+                if (threads.currentThread().isInterrupted()) break;
+                break;
+            }
+            case 'seamless_switch': {
+                logToScreen(`[${sourceName}] 执行任务 ${i + 1}: ${taskName}`);
+                seamlessSwitchMainApps();
                 sleep(appSettings.clickDelayMs);
                 if (threads.currentThread().isInterrupted()) break;
                 break;
@@ -2866,6 +2921,7 @@ function createControlPanel() {
     let tickCount = 0;
 
     appState.ui.systemTimeTimer = setInterval(() => {
+
         if (typeof clampAllFloatiesOnOrientationChange === "function") {
             clampAllFloatiesOnOrientationChange();
         }
@@ -3152,6 +3208,7 @@ function showAddTaskToMainDialog() {
         "[图像] 找图任务",
         "[返回] 操作",
         "[最近任务] 操作",
+        "[切换] 无损双应用切换",
         "[应用] 启动/切换App",
         "[调用] 其他序列",
         "[监控] 启动一个监控",
@@ -3169,6 +3226,7 @@ function showAddTaskToMainDialog() {
         (cb) => addImageTask(mainSequence, cb),
         (cb) => addBackTask(mainSequence, cb),
         (cb) => addRecentsTask(mainSequence, cb),
+        (cb) => addSeamlessSwitchTask(mainSequence, cb),
         (cb) => addLaunchAppTask(mainSequence, cb),
         (cb) => addExecuteSequenceTask(mainSequence, mainSequenceKey, cb),
         (cb) => addStartMonitorTask(mainSequence, cb),
@@ -3213,6 +3271,7 @@ function showAddTaskDialog(targetSequence, targetSequenceKey, onComplete) {
         "[图像] 找图任务",
         "[返回] 操作",
         "[最近任务] 操作",
+        "[切换] 无损双应用切换",
         "[应用] 启动/切换App",
         "[调用] 其他序列",
         "[监控] 启动一个监控",
@@ -3233,6 +3292,7 @@ function showAddTaskDialog(targetSequence, targetSequenceKey, onComplete) {
             (cb) => addImageTask(targetSequence, cb),
             (cb) => addBackTask(targetSequence, cb),
             (cb) => addRecentsTask(targetSequence, cb),
+            (cb) => addSeamlessSwitchTask(targetSequence, cb),
             (cb) => addLaunchAppTask(targetSequence, cb),
             (cb) => addExecuteSequenceTask(targetSequence, targetSequenceKey, cb),
             (cb) => addStartMonitorTask(targetSequence, cb),
@@ -3243,6 +3303,7 @@ function showAddTaskDialog(targetSequence, targetSequenceKey, onComplete) {
         }
     });
 }
+
 
 function addClickTask(targetSequence, onComplete) {
     let x, y;
@@ -3443,6 +3504,14 @@ function addRecentsTask(targetSequence, onComplete) {
     let task = {
         type: 'recents',
         name: `打开最近任务`,
+    };
+    addNewTask(task, targetSequence);
+    if (onComplete) onComplete();
+}
+function addSeamlessSwitchTask(targetSequence, onComplete) {
+    let task = {
+        type: 'seamless_switch',
+        name: `无损双应用切换`,
     };
     addNewTask(task, targetSequence);
     if (onComplete) onComplete();
