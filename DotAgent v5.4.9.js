@@ -279,7 +279,7 @@ function reorderByPriority(sequence, triggers) {
 const __WORK_DIR = files.join(files.getSdcardPath(), "Download", "DotAgent_WorkSpace");
 
 const CONSTANTS = {
-    VERSION: "5.4.8 添加最近应用切换",
+    VERSION: "5.4.9 修复悬浮窗返回主窗口闪退",
     UI: {
         LONG_PRESS_DURATION_MS: 800,
         CLICK_DURATION_MS: 300,
@@ -4109,9 +4109,9 @@ function showSequenceManager() {
     });
     // --- 在这里添加新事件 ---
     dialogView.showAppBtn.click(() => {
-        app.launch(context.getPackageName()); // <-- 【已修改】使用此方法来显示主窗口
+        try { dialog.dismiss(); } catch (e) { }
         toast("正在显示主窗口...");
-        dialog.dismiss(); // 关闭序列管理器
+        ui.post(() => bringMainActivityToFront(), 80);
     });
     // --- 添加结束 ---
     populateSequenceList(dialogView.sequenceListContainer);
@@ -6626,6 +6626,31 @@ function safePress(x, y, duration) {
         logErrorToScreen(`[safePress Error] ${e} (Input: ${x},${y})`);
     }
 }
+function bringMainActivityToFront() {
+    try {
+        if (typeof activity !== "undefined" && activity) {
+            ui.run(function () {
+                try {
+                    var intent = new android.content.Intent(activity, activity.getClass());
+                    intent.addFlags(
+                        android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT |
+                        android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    );
+                    activity.startActivity(intent);
+                } catch (e1) {
+                    try {
+                        app.launch(context.getPackageName());
+                    } catch (e2) {}
+                }
+            });
+            return;
+        }
+    } catch (e) {}
+
+    try {
+        app.launch(context.getPackageName());
+    } catch (e) {}
+}
 // =================================================================================
 // =================================================================================
 // 文件与配置管理 (File & Configuration)
@@ -7126,9 +7151,9 @@ function showProfileManager() {
     }
 
     dialogView.showAppBtn.click(() => {
-        app.launch(context.getPackageName());
+        try { dialog.dismiss(); } catch (e) { }
         toast("正在显示主窗口...");
-        dialog.dismiss();
+        ui.post(() => bringMainActivityToFront(), 80);
     });
 
     populateSequenceListRefined(dialogView.sequenceListContainer);
